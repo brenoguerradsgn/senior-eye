@@ -9,13 +9,15 @@
 //            findings.json: [{"id":"F1","selector":".hero h1","label":"Italic headline part","width":1440}]
 //            -> DIR/slop-report-visual.html with one marked crop per finding
 //
-// Exit codes: 0 ok, 2 no Chrome found, 3 page did not load.
+//            reads the page's name from DIR/page.json ({"name": "..."}), never from the command line
+//
+// Exit codes: 0 ok, 1 bad input or unexpected error, 2 no Chrome found, 3 page did not load, 4 the page took too long.
 
 import { renderVisual, agentParts, fillFromReport, noticesFrom } from "./report.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
@@ -27,9 +29,18 @@ const outDir = resolve(opt("--out", ".slop"));
 const widths = opt("--widths", "1440,390").split(",").map(Number);
 const annotate = opt("--annotate", null);
 const signalsArg = opt("--signals", null);
-const nameArg = opt("--name", null);
 const agentArg = opt("--agent", "slop-report.md");
 mkdirSync(outDir, { recursive: true });
+// screenshots may show private screens: keep them out of the project's git; decisions.md is meant to be shared
+if (basename(outDir) === ".slop" && !existsSync(join(outDir, ".gitignore"))) writeFileSync(join(outDir, ".gitignore"), "*\n!decisions.md\n");
+// ids become file names
+const readFindings = (file) => {
+  const list = JSON.parse(readFileSync(resolve(file), "utf8"));
+  const bad = list.find((f) => !/^[\w.-]+$/.test(String(f.id)));
+  if (bad) { console.error(`invalid finding id ${JSON.stringify(bad.id)}: use letters, numbers, ".", "_" or "-"`); process.exit(1); }
+  return list;
+};
+const findings = annotate || signalsArg ? readFindings(signalsArg || annotate) : [];
 
 const CHROMES = [
   process.env.CHROME_PATH,
@@ -47,6 +58,16 @@ const chrome = spawn(chromePath, [
   "--no-default-browser-check", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank",
 ], { stdio: ["ignore", "ignore", "pipe"] });
 
+// "exit" also fires on process.exit and uncaught errors, so only a SIGKILL can leave Chrome or its profile behind
+process.on("exit", () => {
+  chrome.kill("SIGKILL");
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
+});
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(sig, () => process.exit(code));
+const tooLong = (detail) => { console.log(JSON.stringify({ error: "timeout", detail })); process.exit(4); };
+const TOTAL_MS = 300000, CALL_MS = 60000, MAX_SCROLL_STEPS = 120;
+setTimeout(() => tooLong(`the whole run passed ${TOTAL_MS / 1000}s`), TOTAL_MS).unref();
+
 const wsUrl = await new Promise((res, rej) => {
   let buf = "";
   const t = setTimeout(() => rej(new Error("chrome did not start")), 15000);
@@ -61,7 +82,7 @@ ws.addEventListener("message", (ev) => {
   if (msg.id && pending.has(msg.id)) { const { res, rej } = pending.get(msg.id); pending.delete(msg.id); msg.error ? rej(new Error(msg.error.message)) : res(msg.result); }
   else listeners.forEach((l) => l(msg));
 });
-const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+const send = (method, params = {}, sessionId) => new Promise((res, rej) => { const id = ++seq; const t = setTimeout(() => tooLong(`${method} got no answer in ${CALL_MS / 1000}s`), CALL_MS); pending.set(id, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); } }); ws.send(JSON.stringify({ id, method, params, sessionId })); });
 const waitEvent = (name, sessionId, ms = 20000) => new Promise((res) => {
   const t = setTimeout(() => res(null), ms);
   const l = (m) => { if (m.method === name && m.sessionId === sessionId) { clearTimeout(t); listeners.splice(listeners.indexOf(l), 1); res(m); } };
@@ -73,8 +94,16 @@ const { targetId } = await send("Target.createTarget", { url: "about:blank" });
 const { sessionId: S } = await send("Target.attachToTarget", { targetId, flatten: true });
 await send("Page.enable", {}, S);
 await send("Runtime.enable", {}, S);
+await send("Browser.setDownloadBehavior", { behavior: "deny" });
+// an alert() would freeze every later call
+listeners.push((m) => { if (m.method === "Page.javascriptDialogOpening" && m.sessionId === S) send("Page.handleJavaScriptDialog", { accept: m.params.type === "beforeunload" }, S).catch(() => {}); });
+// measurements run in an isolated world, where the page cannot replace the functions they call
+const { frameTree } = await send("Page.getFrameTree", {}, S);
+let world = null;
+listeners.push((m) => { if (m.sessionId === S && (m.method === "Runtime.executionContextsCleared" || (m.method === "Runtime.executionContextDestroyed" && m.params.executionContextId === world))) world = null; });
 const evaluate = async (fn, arg) => {
-  const r = await send("Runtime.evaluate", { expression: `(${fn})(${JSON.stringify(arg ?? null)})`, returnByValue: true, awaitPromise: true }, S);
+  world ??= (await send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "senior-eye" }, S)).executionContextId;
+  const r = await send("Runtime.evaluate", { contextId: world, expression: `(${fn})(${JSON.stringify(arg ?? null)})`, returnByValue: true, awaitPromise: true }, S);
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result.value;
 };
@@ -86,6 +115,14 @@ async function load(width) {
   if (nav.errorText) return { error: nav.errorText };
   await loaded; await sleep(1200);
   return {};
+}
+
+// killed outright, Chrome's helpers can still write to the profile while it is being deleted
+async function closeChrome() {
+  if (chrome.exitCode !== null || chrome.signalCode !== null) return;
+  const exited = new Promise((r) => chrome.once("exit", r));
+  send("Browser.close").catch(() => {});
+  await Promise.race([exited, sleep(3000)]);
 }
 
 // ---------------------------------------------------------------- in-page measurement
@@ -625,21 +662,20 @@ const result = { url, widths: {} };
 try {
   if (signalsArg) {
     // Designer arm: per-finding execution signals, measured on the finding's own elements.
-    const findings = JSON.parse(readFileSync(resolve(signalsArg), "utf8"));
     const out = [];
     const byWidth = {}; findings.forEach((f) => (byWidth[f.width || 1440] ||= []).push(f));
     for (const [w, list] of Object.entries(byWidth)) {
       await load(+w);
-      await evaluate(async () => { const step = innerHeight * 0.5; for (let y = 0; y < document.documentElement.scrollHeight; y += step) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 250)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 900)); });
+      await evaluate(async (max) => { const step = innerHeight * 0.5; for (let y = 0, n = 0; y < document.documentElement.scrollHeight && n < max; y += step, n++) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 250)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 900)); }, MAX_SCROLL_STEPS);
       for (const f of list) out.push({ id: f.id, pattern: f.pattern, ...(await evaluate(SIGNALS, f.selector)) });
     }
     writeFileSync(join(outDir, "signals.json"), JSON.stringify(out, null, 1));
     console.log(JSON.stringify({ outDir, signals: "signals.json", count: out.length, notFound: out.filter((o) => !o.found).map((o) => o.id) }));
   } else if (!annotate) {
     for (const w of widths) {
-      const l = await load(w); if (l.error) { console.log(JSON.stringify({ error: "page-not-loaded", detail: l.error })); process.exit(3); }
+      const l = await load(w); if (l.error) { console.log(JSON.stringify({ error: "page-not-loaded", detail: l.error })); await closeChrome(); process.exit(3); }
       const pre = await evaluate(MEASURE, "pre");
-      await evaluate(async () => { const step = innerHeight * 0.8; for (let y = 0; y < document.documentElement.scrollHeight; y += step) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 600)); });
+      await evaluate(async (max) => { const step = innerHeight * 0.8; for (let y = 0, n = 0; y < document.documentElement.scrollHeight && n < max; y += step, n++) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 600)); }, MAX_SCROLL_STEPS);
       const m = await evaluate(MEASURE, "post");
       m.hiddenOnLoad = pre;
       writeFileSync(join(outDir, `measure-${w}.json`), JSON.stringify(m, null, 1));
@@ -652,12 +688,11 @@ try {
     }
     console.log(JSON.stringify({ outDir, ...result }, null, 1));
   } else {
-    const findings = JSON.parse(readFileSync(resolve(annotate), "utf8"));
     const byWidth = {}; findings.forEach((f) => (byWidth[f.width || 1440] ||= []).push(f));
     const cards = [];
     for (const [w, list] of Object.entries(byWidth)) {
       await load(+w);
-      await evaluate(async () => { const step = innerHeight * 0.5; for (let y = 0; y < document.documentElement.scrollHeight; y += step) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 250)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 900)); });
+      await evaluate(async (max) => { const step = innerHeight * 0.5; for (let y = 0, n = 0; y < document.documentElement.scrollHeight && n < max; y += step, n++) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 250)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 900)); }, MAX_SCROLL_STEPS);
       // the crops show the page in its final state: anything an entrance animation still holds invisible is forced visible
       // (the hidden-on-load finding comes from the measurement run, not from these crops)
       await evaluate(async () => {
@@ -692,14 +727,14 @@ try {
     }
     const saved = (() => { try { return JSON.parse(readFileSync(join(outDir, "measure-1440.json"), "utf8")); } catch { return null; } })();
     const agentMd = (() => { try { return readFileSync(resolve(agentArg), "utf8"); } catch { return null; } })();
-    const pageName = nameArg || saved?.page?.title || (() => { try { return new URL(url).host || url; } catch { return url; } })();
+    const named = (() => { try { return JSON.parse(readFileSync(join(outDir, "page.json"), "utf8")).name; } catch { return null; } })();
+    // the name opens the copied answers block: one line, so it cannot add lines of its own
+    const pageName = String(named || saved?.page?.title || (() => { try { return new URL(url).host || url; } catch { return url; } })()).replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim().slice(0, 120);
     const html = renderVisual(pageName, agentMd ? fillFromReport(cards, agentMd) : cards, new Date(), saved?.identity || null, agentMd ? agentParts(agentMd) : null, agentMd ? noticesFrom(agentMd) : []);
     writeFileSync(join(outDir, "slop-report-visual.html"), html);
     console.log(JSON.stringify({ outDir, visual: "slop-report-visual.html", cards: cards.length, missing: cards.filter((c) => !c.imgs.length).map((c) => c.id) }));
   }
 } finally {
-  try { ws.close(); } catch {}
-  chrome.kill("SIGKILL");
-  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  await closeChrome();
 }
 process.exit(0);
