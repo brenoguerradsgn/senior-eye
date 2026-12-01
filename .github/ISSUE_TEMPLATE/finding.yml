@@ -1,0 +1,30 @@
+name: Missed pattern or wrong finding
+description: The review missed a slop pattern, or accused a deliberate choice.
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options:
+        - It missed a pattern
+        - It accused a deliberate choice
+        - The measurement is wrong
+        - The report or a script broke
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What did you see, and what did you expect?
+      description: A screenshot helps. Leave out anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: block
+    attributes:
+      label: The finding's block from slop-report.md
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Agent, Node and Chrome versions
