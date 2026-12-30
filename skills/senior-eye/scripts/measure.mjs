@@ -2,7 +2,7 @@
 // senior-eye measurement engine. Renders a page in headless Chrome (never the developer's own window),
 // measures it, and writes numbers the review judges against. Needs Node 22+ and Google Chrome or Chromium.
 //
-// Measure:   node measure.mjs <url-or-html-file> [--out DIR] [--widths 1440,390]
+// Measure:   node measure.mjs <url-or-html-file> [--out DIR] [--widths 1440,390,320]
 //            -> DIR/measure-<w>.json, DIR/shot-<w>.png, and a one-screen summary on stdout
 // Signals:   node measure.mjs <url> --signals findings.json [--out DIR] -> DIR/signals.json (designer arm)
 // Annotate:  node measure.mjs <url-or-html-file> --annotate findings.json [--out DIR]
@@ -23,10 +23,10 @@ import { pathToFileURL } from "node:url";
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
 const target = args.find((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1].startsWith("--")));
-if (!target) { console.error("usage: node measure.mjs <url-or-html-file> [--out DIR] [--widths 1440,390] [--annotate findings.json]"); process.exit(1); }
+if (!target) { console.error("usage: node measure.mjs <url-or-html-file> [--out DIR] [--widths 1440,390,320] [--annotate findings.json]"); process.exit(1); }
 const url = /^https?:|^file:/.test(target) ? target : pathToFileURL(resolve(target)).href;
 const outDir = resolve(opt("--out", ".slop"));
-const widths = opt("--widths", "1440,390").split(",").map(Number);
+const widths = opt("--widths", "1440,390,320").split(",").map(Number);
 const annotate = opt("--annotate", null);
 const signalsArg = opt("--signals", null);
 const agentArg = opt("--agent", "slop-report.md");
@@ -126,7 +126,9 @@ async function closeChrome() {
 }
 
 // ---------------------------------------------------------------- in-page measurement
-function MEASURE(phase) {
+function MEASURE(arg) {
+  const phase = typeof arg === "string" ? arg : arg.phase;
+  const viewW = typeof arg === "string" ? innerWidth : arg.width;
   const R = (n) => Math.round(n * 100) / 100;
   const vis = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
   const path = (el) => {
@@ -229,8 +231,8 @@ function MEASURE(phase) {
     if (/(^|[\s\[(#/>])0\d(?=$|[\s\])/·.:—–_-])/.test(t) && !/\b\d{1,2}[/:.]0\d|0\d[/:]\d{2}|\b0\d\s*(de\s+)?(jan|fev|feb|mar|abr|apr|mai|may|jun|jul|ago|aug|set|sep|out|oct|nov|dez|dec)/i.test(t)) push("zeroOrdinals", rec);
     if (/\[[^\]]{1,48}\]/.test(t)) push("placeholderText", rec);
     if (t.length >= 60 && el.closest("p, li, dd, blockquote")) { const lines = b.h / (parseFloat(cs.lineHeight) || fs * 1.4); if (fs < 14 || (fs < 16 && lines >= 3)) push("smallBodyText", { ...rec, lines: Math.round(lines) }); }
-    if (t.length >= 60 && lh && (lh < 1.35 || lh > 1.9) && fs < 24 && b.h - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > fs * lh * 1.5) push("bodyLeading", rec);
-    if (t.length >= 120 && fs < 24) { const cpl = b.w / (fs * 0.5); if (cpl > 90 || cpl < 40) push("lineLength", { ...rec, approxCharsPerLine: Math.round(cpl) }); }
+    if (t.length >= 60 && lh && (lh < 1.35 || lh > 1.8) && fs < 24 && b.h - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) > fs * lh * 1.5) push("bodyLeading", rec);
+    if (t.length >= 120 && fs < 24) { const cpl = b.w / (fs * 0.5); if (cpl > 95 || cpl < 40) push("lineLength", { ...rec, approxCharsPerLine: Math.round(cpl) }); }
     // contrast
     const fg = parseColor(cs.color); const clipText = /text/.test(cs.webkitBackgroundClip || cs.backgroundClip || "") || el.closest("h1,h2,h3") && /text/.test(getComputedStyle(el.closest("h1,h2,h3")).webkitBackgroundClip || ""); const bg = fg && fg.a < 0.5 || clipText ? { color: null, image: false } : bgOf(el);
     // punctuation alone (a decorative quote mark) has no reading floor
@@ -454,6 +456,22 @@ function MEASURE(phase) {
   const hoverSelectors = []; const hoverBorderOnly = []; const hoverRules = [];
   const walk = (rules, parentSel = "") => { for (const r of rules) { if (r.cssRules && !r.selectorText) { try { walk(r.cssRules, parentSel); } catch {} continue; } const full = r.selectorText ? (parentSel && r.selectorText.includes("&") ? r.selectorText.replace(/&/g, parentSel) : parentSel && r.parentRule?.selectorText ? parentSel + " " + r.selectorText : r.selectorText) : ""; if (r.cssRules && r.selectorText) { try { walk(r.cssRules, full); } catch {} } if (full && /:hover/.test(full)) { const base = full.split(",").filter((s) => s.includes(":hover")).map((s) => s.split(":hover")[0].replace(/:(is|where)\(\s*\)/g, "").trim() || "*"); hoverSelectors.push(...base); const props = [...r.style].filter((p) => !/^--/.test(p)); hoverRules.push({ base, rule: full, style: r.style, props }); if (props.length && props.every((p) => /^border/.test(p) || /outline/.test(p))) hoverBorderOnly.push(full); } } };
   for (const sh of document.styleSheets) { try { walk(sh.cssRules); } catch {} }
+  // focus rules from CSSOM: a stylesheet that removes the focus outline without any visible replacement (WCAG 2.4.7)
+  const focusRules = [];
+  const walkFocus = (rules) => { for (const r of rules) { if (r.cssRules) { try { walkFocus(r.cssRules); } catch {} } const sel = r.selectorText, st = r.style; if (!sel || !st || !/:focus/.test(sel)) continue;
+    const ov = st.getPropertyValue("outline"), os = st.getPropertyValue("outline-style"), ow = st.getPropertyValue("outline-width");
+    const removal = os === "none" || /^0(px)?$/.test(ow.trim()) || /^(none|0(px)?)(\s|$)/.test(ov.trim());
+    const bs = st.getPropertyValue("box-shadow"), bg = st.getPropertyValue("background") || st.getPropertyValue("background-color"), bc = st.getPropertyValue("border-color") || st.getPropertyValue("border"), tc = st.getPropertyValue("color"), td = st.getPropertyValue("text-decoration-line") || st.getPropertyValue("text-decoration");
+    const visible = (v) => !!v && !/^(none|transparent|initial|inherit|unset|0(px)?)$/i.test(v.trim());
+    const outlineAlt = !removal && (visible(ov) || (os && os !== "none" && parseFloat(ow) > 0));
+    const alt = visible(bs) || visible(bg) || visible(bc) || visible(tc) || visible(td) || outlineAlt;
+    const base = sel.split(",").filter((s) => /:focus/.test(s)).map((s) => s.split(":focus")[0].replace(/:not\([^)]*\)/g, "").trim() || "*");
+    if (base.length) focusRules.push({ base, removal, alt }); } };
+  for (const sh of document.styleSheets) { try { walkFocus(sh.cssRules); } catch {} }
+  // prefers-reduced-motion: motion on the page (keyframes or transform transitions) with no reduce rule in the stylesheets
+  let reducedMotionRule = false;
+  const hasReduced = (rules) => { for (const r of rules) { if (reducedMotionRule) return; let cond = ""; try { cond = (r.media && r.media.mediaText) || r.conditionText || ""; } catch {} if (/prefers-reduced-motion/i.test(cond)) { reducedMotionRule = true; return; } if (r.cssRules) { try { hasReduced(r.cssRules); } catch {} } } };
+  for (const sh of document.styleSheets) { try { hasReduced(sh.cssRules); } catch {} }
   const interactive = all.filter((e) => vis(e) && e.matches("button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button]"));
   const noHover = interactive.filter((e) => { if ([...e.classList].some((c) => c.startsWith("hover:"))) return false; return !hoverSelectors.some((s) => { try { return e.matches(s) || e.closest(s); } catch { return false; } }); });
   noHover.slice(0, 25).forEach((e) => push("noHover", { sel: path(e), text: snip(e.textContent.trim() || e.getAttribute("aria-label") || e.tagName) }));
@@ -469,12 +487,25 @@ function MEASURE(phase) {
     if (mine.some((hr) => removesBorder(hr.style))) continue;
     push("hoverKeepsBorder", { sel: path(e), text: snip(e.textContent.trim() || e.getAttribute("aria-label") || e.tagName), border: R(bw) + "px", hoverChanges: [...new Set(mine.flatMap((hr) => hr.props))].slice(0, 6) }, 15);
   }
+  // focus outline removed with no visible replacement (WCAG 2.4.7): the stylesheet defines :focus rules and all that match remove the outline without adding an indicator
+  if (focusRules.length) {
+    let fcount = 0;
+    for (const e of interactive) {
+      if (fcount >= 15) break;
+      const mine = focusRules.filter((fr) => fr.base.some((sel) => { try { return e.matches(sel); } catch { return false; } }));
+      if (!mine.length || !mine.some((fr) => fr.removal) || mine.some((fr) => fr.alt)) continue;
+      push("focusRemoved", { sel: path(e), text: snip(e.textContent.trim() || e.getAttribute("aria-label") || e.tagName) }, 15); fcount++;
+    }
+  }
   for (const d of document.querySelectorAll("details")) {
     let dc = null; try { dc = getComputedStyle(d, "::details-content"); } catch {}
     const panel = d.querySelector(":scope > :not(summary)"); const pcs = panel && getComputedStyle(panel);
-    const dur = (x) => (x ? Math.max(...x.transitionDuration.split(",").map(parseFloat)) : 0);
-    const anim = (pcs && pcs.animationName !== "none") || dur(dc) > 0 || dur(pcs) > 0;
+    const dur = (x) => (x ? Math.max(0, ...x.transitionDuration.split(",").map((v) => parseFloat(v) * 1000)) : 0);
+    const animDur = (x) => (x && x.animationName !== "none" ? Math.max(0, ...x.animationDuration.split(",").map((v) => parseFloat(v) * 1000)) : 0);
+    const panelMs = Math.max(dur(dc), animDur(dc), dur(pcs), animDur(pcs));
+    const anim = panelMs > 0 || (pcs && pcs.animationName !== "none") || (dc && dc.animationName !== "none");
     if (!anim) push("toggleNoTransition", { sel: path(d), text: snip(d.querySelector("summary")?.textContent.trim() || "") });
+    else if (panelMs > 0 && (panelMs < 80 || panelMs > 500)) push("toggleTimingOff", { sel: path(d), durationMs: Math.round(panelMs), text: snip(d.querySelector("summary")?.textContent.trim() || "") }, 10);
     else if (dc && dur(dc) > 0) push("toggleTransitionNote", { sel: path(d), via: "::details-content (no Safari/Firefox support)" }, 3);
   }
   // tabs and segmented views: the panel swap itself must move (fade, blur, slide), or the content flashes
@@ -482,11 +513,16 @@ function MEASURE(phase) {
     if (inMock(tl)) continue;
     const panels = [...tl.querySelectorAll("[role=tab][aria-controls]")].map((t) => document.getElementById(t.getAttribute("aria-controls"))).filter(Boolean);
     if (panels.length < 2) continue;
-    const moves = panels.some((p) => { const c = getComputedStyle(p); return c.animationName !== "none" || Math.max(...c.transitionDuration.split(",").map(parseFloat)) > 0; });
+    const msOf = (c) => Math.max(0, ...c.transitionDuration.split(",").map((v) => parseFloat(v) * 1000), c.animationName !== "none" ? Math.max(0, ...c.animationDuration.split(",").map((v) => parseFloat(v) * 1000)) : 0);
+    const moves = panels.some((p) => { const c = getComputedStyle(p); return c.animationName !== "none" || Math.max(0, ...c.transitionDuration.split(",").map(parseFloat)) > 0; });
     if (!moves) push("tabNoTransition", { sel: path(tl), tabs: panels.length, text: snip(tl.textContent.trim()) }, 10);
+    else { const ms = Math.max(0, ...panels.map((p) => msOf(getComputedStyle(p)))); if (ms > 0 && (ms < 80 || ms > 500)) push("tabTimingOff", { sel: path(tl), durationMs: Math.round(ms), tabs: panels.length, text: snip(tl.textContent.trim()) }, 10); }
   }
   for (const t of all.filter((e) => e.matches("[aria-expanded], [aria-haspopup], [popovertarget]"))) push("toggleCheckInCode", { sel: path(t), text: snip(t.textContent.trim()), note: "open it in code: does its panel have a transition?" }, 10);
   for (const el of all) { const cs = getComputedStyle(el); if (cs.animationName !== "none" && cs.animationIterationCount === "infinite" && vis(el)) push("infiniteAnimation", { sel: path(el), name: cs.animationName, duration: cs.animationDuration, text: snip(el.textContent.trim()) }); }
+  // motion that ignores prefers-reduced-motion: keyframes or transform transitions with no reduce rule in the stylesheets (WCAG 2.3.3)
+  const movingEls = all.filter((e) => { if (!vis(e)) return false; const cs = getComputedStyle(e); if (cs.animationName !== "none" && parseFloat(cs.animationDuration) > 0) return true; const td = Math.max(0, ...cs.transitionDuration.split(",").map(parseFloat)); return td > 0 && /transform|translate|scale|rotate/.test(cs.transitionProperty); });
+  if (movingEls.length && !reducedMotionRule) push("reducedMotionMissing", { sel: "html", motionElements: movingEls.length, sample: path(movingEls[0]) }, 5);
   for (const el of all) { const cs = getComputedStyle(el); if (/caret|cursor|blink/i.test(cs.animationName) || (/blink/i.test(el.className?.toString?.() || "") && cs.animationName !== "none")) push("blinkingCursor", { sel: path(el) }); }
 
   // hero template as a set
@@ -580,6 +616,91 @@ function MEASURE(phase) {
   const spaced = (r) => { const cx = r.left + r.width / 2, cy = r.top + r.height / 2; return tRects.every((o) => o === r || Math.hypot(Math.max(o.left - cx, 0, cx - o.right), Math.max(o.top - cy, 0, cy - o.bottom)) >= 12); };
   for (const e of interactive) { const r = e.getBoundingClientRect(); if (r.width >= 24 && r.height >= 24) continue; if (e.matches("a") && e.closest("p, li") && ownText(e.closest("p, li")).length > 20) continue; if (spaced(tRects[interactive.indexOf(e)])) continue; push("smallTarget", { sel: path(e), size: R(r.width) + "×" + R(r.height), text: snip(e.textContent.trim() || e.getAttribute("aria-label") || e.tagName) }, 15); }
 
+  // accessible names and language (WCAG 1.1.1, 3.3.2, 2.4.4, 4.1.2, 3.1.1): the failures that make up most detected accessibility errors on the web (WebAIM Million)
+  const hexOf = (c) => "#" + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const inA11yHidden = (e) => !!e.closest('[aria-hidden="true"]');
+  const byIds = (ids) => (ids || "").split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+  const altText = (e) => [...e.querySelectorAll("img[alt]")].some((i) => !i.closest('[aria-hidden="true"]') && (i.getAttribute("alt") || "").trim());
+  const svgName = (e) => [...e.querySelectorAll("svg title, svg[aria-label]")].filter((n) => !n.closest('[aria-hidden="true"]')).map((n) => (n.getAttribute("aria-label") || n.textContent || "").trim()).join(" ");
+  const accName = (e) => {
+    if ((e.getAttribute("aria-label") || "").trim()) return "aria-label";
+    if (byIds(e.getAttribute("aria-labelledby"))) return "aria-labelledby";
+    if ((e.getAttribute("title") || "").trim()) return "title";
+    if (e.labels && [...e.labels].some((l) => l.textContent.trim() || [...l.querySelectorAll("img[alt]")].some((i) => (i.getAttribute("alt") || "").trim()))) return "label";
+    if (e.matches("input[type=submit], input[type=button], input[type=reset]") && (e.value || "").trim()) return "value";
+    if (e.textContent.trim()) return "text";
+    if (altText(e)) return "img alt";
+    if (svgName(e)) return "svg title";
+    return "";
+  };
+  for (const e of [...document.querySelectorAll("img, input[type=image]")].filter((e) => !inMock(e) && !inA11yHidden(e) && vis(e) && !e.hasAttribute("alt")).slice(0, 25)) push("missingAlt", { sel: path(e), src: snip(e.getAttribute("src") || "") }, 25);
+  for (const e of all.filter((e) => vis(e) && !inMock(e) && !inA11yHidden(e) && e.matches("input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), select, textarea"))) if (!accName(e)) push("missingLabel", { sel: path(e), type: (e.getAttribute("type") || e.tagName.toLowerCase()), name: snip(e.getAttribute("name") || "") }, 25);
+  for (const e of all.filter((e) => !inMock(e) && !inA11yHidden(e) && e.matches("a[href]"))) { const cs = getComputedStyle(e); if (cs.display === "none" || cs.visibility === "hidden") continue; if (!accName(e)) push("emptyLink", { sel: path(e), href: snip(e.getAttribute("href") || "") }, 20); }
+  for (const e of all.filter((e) => vis(e) && !inMock(e) && !inA11yHidden(e) && e.matches("button, [role=button], input[type=submit], input[type=button], input[type=reset]"))) { if (e.matches("input") && (e.value || "").trim()) continue; if (!accName(e)) push("emptyButton", { sel: path(e), type: e.tagName.toLowerCase() }, 20); }
+  if (!(document.documentElement.getAttribute("lang") || "").trim()) push("missingLang", { sel: "html" });
+  // non-text contrast of controls (WCAG 1.4.11): the border or fill that identifies a button, input, select or textarea against the surface around it, needing 3:1
+  for (const e of all.filter((e) => vis(e) && !inMock(e) && e.matches("button, input:not([type=hidden]), select, textarea, [role=button]") && !e.disabled && !/^(checkbox|radio)$/.test(e.getAttribute("type") || ""))) {
+    const cs = getComputedStyle(e);
+    const out = e.parentElement ? bgOf(e.parentElement) : { color: { r: 255, g: 255, b: 255 } };
+    if (!out.color) continue;
+    const side = ["Top", "Right", "Bottom", "Left"].find((s) => parseFloat(cs["border" + s + "Width"]) >= 1 && cs["border" + s + "Style"] !== "none" && cs["border" + s + "Style"] !== "hidden");
+    const borderCol = side ? parseColor(cs["border" + side + "Color"]) : null;
+    const fill = parseColor(cs.backgroundColor);
+    const cand = [];
+    if (borderCol && borderCol.a > 0.1) cand.push({ kind: "border", c: borderCol });
+    if (fill && fill.a > 0.05) cand.push({ kind: "fill", c: fill });
+    if (!cand.length) continue;
+    const best = cand.map((x) => ({ ...x, ratio: contrast(x.c, out.color) })).sort((a, b) => b.ratio - a.ratio)[0];
+    if (best.ratio < 3) push("lowControlContrast", { sel: path(e), text: snip(e.textContent.trim() || e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.tagName), via: best.kind, color: hexOf(best.c), bg: hexOf(out.color), ratio: Math.floor(best.ratio * 100) / 100, needs: 3 }, 20);
+  }
+  // reflow at 320px (WCAG 1.4.10): sideways scroll on a narrow phone viewport, or a layout viewport wider than the screen (missing viewport meta)
+  if (viewW <= 360) {
+    const overflow = document.documentElement.scrollWidth - innerWidth;
+    const zoomedOut = innerWidth > viewW + 60;
+    if (overflow > 1 || zoomedOut) push("reflow", { sel: "html", viewportWidth: viewW, layoutWidth: innerWidth, contentWidth: document.documentElement.scrollWidth, overflowPx: Math.max(0, Math.round(overflow)), ...(zoomedOut ? { note: "layout viewport wider than the screen: content needs zoom or 2D scrolling" } : {}) });
+  }
+
+  // long-form reading: text-heavy pages whose main prose averages under 18px (Rello et al. 2016) — advisory, confirmed by the review
+  const prose = texts.filter((e) => e.matches("p, li, blockquote, dd") && ownText(e).length >= 60);
+  const proseChars = prose.reduce((n, e) => n + ownText(e).length, 0);
+  if (proseChars >= 1200) {
+    const wSum = prose.reduce((a, e) => { const n = ownText(e).length; return [a[0] + parseFloat(getComputedStyle(e).fontSize) * n, a[1] + n]; }, [0, 0]);
+    const avgPx = wSum[1] ? wSum[0] / wSum[1] : 0;
+    if (avgPx > 0 && avgPx < 18) push("longFormSmall", { sel: "html", bodyPx: R(avgPx), proseChars });
+  }
+  // touch targets: advisory thumb-use floor ~9.2–9.6mm (≈35–36px) at phone width (Parhi et al. 2006); WCAG 2.5.8 floor is smallTarget (24px)
+  if (viewW <= 480) {
+    for (const e of interactive) {
+      if (e.matches("a") && e.closest("p, li, dd") && ownText(e.closest("p, li, dd")).length > 20) continue;
+      const r = e.getBoundingClientRect(); if (r.width >= 36 && r.height >= 36) continue;
+      push("smallTouchTarget", { sel: path(e), size: R(r.width) + "×" + R(r.height), text: snip(e.textContent.trim() || e.getAttribute("aria-label") || e.tagName) }, 20);
+    }
+  }
+
+  // layout aesthetics (Ngo et al. 2003; Reinecke et al. 2013): measured context for structure, never a pattern by itself.
+  //   coverage: share of the first viewport painted by a surface or content (grid sample); balance: 1 = optical weight even; simplicity: 3/(alignment points + blocks), higher = fewer, cleaner alignment lines; chromaticColors: distinct saturated colours in text and fills.
+  const vw = innerWidth, vh = innerHeight; const blocks = [];
+  for (const e of [...texts, ...all.filter((x) => vis(x) && /^(IMG|SVG|VIDEO|CANVAS|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(x.tagName) && !inMock(x))]) {
+    const r = e.getBoundingClientRect(); if (r.bottom <= 0 || r.top >= vh) continue;
+    const cl = Math.max(0, r.left), cr = Math.min(vw, r.right), ct = Math.max(0, r.top), cb = Math.min(vh, r.bottom); const w = cr - cl, h = cb - ct;
+    if (w >= 2 && h >= 2) blocks.push({ x: (cl + cr) / 2, y: (ct + cb) / 2, w, h });
+  }
+  const cxv = vw / 2, cyv = vh / 2; let wL = 0, wR = 0, wT = 0, wB = 0;
+  for (const b of blocks) { const wgt = b.w * b.h; if (b.x < cxv) wL += wgt * Math.abs(cxv - b.x); else wR += wgt * Math.abs(b.x - cxv); if (b.y < cyv) wT += wgt * Math.abs(cyv - b.y); else wB += wgt * Math.abs(b.y - cyv); }
+  const balance = blocks.length ? Math.max(0, 1 - (((wL || wR) ? Math.abs(wL - wR) / Math.max(wL, wR) : 0) + ((wT || wB) ? Math.abs(wT - wB) / Math.max(wT, wB) : 0)) / 2) : null;
+  let painted = 0; const gcols = 24, grows = 16;
+  for (let i = 0; i < gcols; i++) for (let j = 0; j < grows; j++) {
+    const x = (i + 0.5) * vw / gcols, y = (j + 0.5) * vh / grows; let hit = false;
+    try { for (const el of document.elementsFromPoint(x, y)) { if (inMock(el)) continue; if (el === document.documentElement || el === document.body) break; const cs = getComputedStyle(el); const bg = parseColor(cs.backgroundColor); if (bg && bg.a > 0.05) { hit = true; break; } if (/^(P|H[1-6]|LI|BUTTON|A|INPUT|SELECT|TEXTAREA|SPAN|STRONG|EM|LABEL|TD|TH|PRE|CODE|BLOCKQUOTE|FIGCAPTION|IMG|SVG|VIDEO|CANVAS|TIME)$/.test(el.tagName) && (ownText(el).length > 0 || /^(IMG|SVG|VIDEO|CANVAS|INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName))) { hit = true; break; } } } catch {}
+    if (hit) painted++;
+  }
+  const coverage = R(painted / (gcols * grows));
+  const leftEdges = new Set(blocks.map((b) => Math.round(b.x - b.w / 2))), topEdges = new Set(blocks.map((b) => Math.round(b.y - b.h / 2)));
+  const alignmentPoints = { vertical: leftEdges.size, horizontal: topEdges.size };
+  const simplicity = blocks.length ? R(Math.min(1, 3 / (alignmentPoints.vertical + alignmentPoints.horizontal + blocks.length))) : null;
+  const chromaSet = new Set();
+  for (const e of all) { if (!vis(e) || inMock(e)) continue; const cs = getComputedStyle(e); const c = parseColor(cs.color); if (c && c.a > 0.5 && sat(c) > 0.25 && ownText(e)) chromaSet.add(hexOf(c)); const b2 = parseColor(cs.backgroundColor); if (b2 && b2.a > 0.3 && sat(b2) > 0.25) chromaSet.add(hexOf(b2)); }
+
   return {
     excludedAsProductMockOrIllustration: mockCount,
     scales: { fontSizes: Object.entries(sizes).sort((a, b) => a[0] - b[0]), radii: Object.entries(radii).sort((a, b) => b[1] - a[1]).slice(0, 10), transitionAll, transitionAllSamples },
@@ -601,6 +722,7 @@ function MEASURE(phase) {
     fonts: Object.entries(fonts).sort((a, b) => b[1] - a[1]).slice(0, 6),
     spacing: { distinctValues: Object.keys(vals).length, shareOn4pxGrid: total ? R(on4 / total) : null, offScale, mostUsed: topVal ? { px: +topVal[0], uses: topVal[1] } : null },
     strokes: { surfaces, stroked, share: surfaces ? R(stroked / surfaces) : 0, byType: Object.entries(strokeByType).sort((a, b) => b[1] - a[1]).slice(0, 15) },
+    layout: { balance: balance === null ? null : R(balance), coverage, simplicity, alignmentPoints, blocks: blocks.length, chromaticColors: chromaSet.size },
     candidates: C,
     counts: N,
   };
@@ -676,7 +798,7 @@ try {
       const l = await load(w); if (l.error) { console.log(JSON.stringify({ error: "page-not-loaded", detail: l.error })); await closeChrome(); process.exit(3); }
       const pre = await evaluate(MEASURE, "pre");
       await evaluate(async (max) => { const step = innerHeight * 0.8; for (let y = 0, n = 0; y < document.documentElement.scrollHeight && n < max; y += step, n++) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, 0); await new Promise((r) => setTimeout(r, 600)); }, MAX_SCROLL_STEPS);
-      const m = await evaluate(MEASURE, "post");
+      const m = await evaluate(MEASURE, { phase: "post", width: w });
       m.hiddenOnLoad = pre;
       writeFileSync(join(outDir, `measure-${w}.json`), JSON.stringify(m, null, 1));
       const h = Math.min(m.page.docHeight, 16000);
