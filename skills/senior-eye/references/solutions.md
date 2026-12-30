@@ -84,6 +84,9 @@ The `Solution:` line of each finding comes from here. Fit every value to the pag
 | --- | --- |
 | Opens or closes with no transition (rule 16) | 150–250ms, opacity plus scale from 0.95 to 1, growing from the trigger's side, with ease-out. Closing 20–30% faster. |
 | Tabs or views that swap with no transition (rule 16) | Keep the panels stacked in one place at the height of the tallest, and cross them: the leaving one fades and blurs (8–10px) while the entering one does the reverse, 220–380ms, ease-out; for tabs add a 40px slide in the direction of the navigation and an underline that slides to the new tab (250ms). Fixed elements only fade. Never hide the old panel before the new one is visible. |
+| Motion outside ~100–500ms (`toggleTimingOff`, `tabTimingOff`) | Bring the transition into 150–250ms for panels and controls (220–380ms for tab cross-fades), ease-out; never under ~80ms or over 500ms. |
+| Motion with no `prefers-reduced-motion` handling (`reducedMotionMissing`) | Add `@media (prefers-reduced-motion: reduce)` that removes transform, parallax and looping animations and leaves instant state changes; keep colour and opacity feedback if it helps. |
+| Focus outline removed with no replacement (`focusRemoved`) | A visible focus indicator on `:focus-visible`: a 2px outline (or box-shadow ring) with 2px offset in a colour that holds 3:1 against the surrounding surface; never `outline: none` alone. |
 | No hover (rule 17) | A hover on every clickable element: a color or background change in 100–150ms, only on devices with a pointer. |
 | Hover made only of a stroke, or a border kept on hover (rule 17) | On hover the border gives way to a background or color change; the hover never only adds or keeps the border. |
 | Blinking cursor, pulsing dot | Still. Motion only where something actually changes. |
@@ -96,4 +99,9 @@ The `Solution:` line of each finding comes from here. Fit every value to the pag
 | --- | --- |
 | Low contrast (rule 18) | At least 4.5:1 for regular text and 3:1 for large text. Darken or lighten the same color, keeping its hue. |
 | Small text | Body 16px, dense interface 14px, captions 13px, nothing under 12px. |
-| Leading and line length | Body leading 1.5–1.6 and 45–75 characters per line (target ~65). |
+| Leading and line length | Body leading 1.4–1.7 (target ~1.5) and 55–75 characters per line. |
+| Long-form body text under ~18px (`longFormSmall`) | On text-heavy pages set the main prose at ~18px with ~1.5–1.6 leading and 55–75 characters per line; keep dense UI at 14–16px. |
+| Missing accessible names and language (`missingAlt`, `missingLabel`, `emptyLink`, `emptyButton`, `missingLang`) | Give every image an `alt` that states its function (or `alt=""` when decorative), every field a visible `<label for>` (or `aria-label` when the design has no visible label), every icon-only button and link an accessible name, and `<html lang="…">`. |
+| Control boundary below 3:1 (`lowControlContrast`) | Give the control a border or fill that holds at least 3:1 against the surface around it, changing lightness while keeping the palette's hue. |
+| Horizontal overflow or zoomed-out layout at 320px (`reflow`) | Let content wrap in one column at 320px: percentage widths, `max-width: 100%`, long words broken, no fixed-width pushes; a viewport meta with `width=device-width, initial-scale=1`. |
+| Touch control under ~36px (`smallTouchTarget`, advisory) | At phone widths make tap targets at least ~36px (9.2–9.6mm) and 44–48px for primary actions, with at least 8px between neighbours; WCAG's 24px is the floor, not the goal. |

@@ -80,7 +80,7 @@ slop-report.md
 
 ## What it looks for
 
-It walks eight questions on every screen, with 18 main rules in [SKILL.md](skills/senior-eye/SKILL.md) and the rest of the catalog in [patterns.md](skills/senior-eye/references/patterns.md).
+It walks eight questions on every screen, with 21 main rules in [SKILL.md](skills/senior-eye/SKILL.md) and the rest of the catalog in [patterns.md](skills/senior-eye/references/patterns.md).
 
 | Question | For example |
 | --- | --- |
@@ -91,11 +91,13 @@ It walks eight questions on every screen, with 18 main rules in [SKILL.md](skill
 | Are strokes, shadows, glows and radius stamped on everything? | A 1px stroke everywhere, a glow under the button |
 | Is the palette a default? | AI purple, gradients as mood, stock status colors |
 | Do components respond? | Dropdowns with no transition, missing hovers |
-| Which readability floors break? | Low contrast, small text, lines too long or too short |
+| Which readability and access floors break? | Low contrast and control boundaries below 3:1, missing alt text, form labels, link and button names or page language, small text, lines too long or too short, sideways scroll at 320px |
 
 ## How it decides
 
-**It measures.** The page is rendered at 1440px and 390px. A finding needs a measured value or evidence in the project, and it must match a named pattern. "Looks generic" is not a finding.
+**It measures.** The page is rendered at 1440px, 390px and 320px (the 320px run checks WCAG 1.4.10 reflow). A finding needs a measured value or evidence in the project, and it must match a named pattern. "Looks generic" is not a finding. The JSON also carries layout context — optical balance, painted coverage of the first screen, alignment simplicity and chromatic colour count — used as measured support for structure findings, never as a finding on its own.
+
+**It shows its sources.** The thresholds, rules and their evidence level are mapped to published research in [evidence.md](skills/senior-eye/references/evidence.md): homogenization studies, accessibility prevalence data, readability and typography experiments, motion and touch-target research, and evaluation-reliability work. Where a number is a craft heuristic or the evidence is mixed, the file says so.
 
 **It tells slop from a decision.** A pattern can be deliberate, so each one gets a score:
 
@@ -121,7 +123,7 @@ Nothing is dropped; the score only decides the list. Problems that hurt whoever 
 
 - **It doesn't apply the fixes.** It reports and proposes. Removing slop makes a page cleaner, not better; the design decision is still yours.
 - **It doesn't rewrite copy** or judge the writing.
-- **It isn't a full accessibility audit.** It measures contrast, small targets and readability floors, and lists what it did not check.
+- **It isn't a full accessibility audit.** It measures text and control contrast, missing accessible names and page language, small targets, 320px reflow, focus-outline removal, and readability floors, and lists what it did not check (text spacing override, zoom to 200%, color-only signals, keyboard traversal, deeper ARIA and structure).
 - **It isn't a general code review.**
 
 ## Contributing

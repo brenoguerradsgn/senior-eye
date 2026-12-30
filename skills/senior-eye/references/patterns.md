@@ -1,6 +1,6 @@
 # AI slop patterns: the rest of the catalog
 
-The less frequent patterns for each of the eight review questions. Use them with the walk in SKILL.md, which holds the main rules 1–18.
+The less frequent patterns for each of the eight review questions. Use them with the walk in SKILL.md, which holds the main rules 1–21.
 
 Same rules as the main file: check the design system and brand sources first, because anything they define is not slop. Report only these named patterns, give each its solution from [solutions.md](solutions.md), and never edit code. Look at the screen first and use the code only to locate and measure. Checks marked *rendered* need the screen seen; when only code was read, list them under "Not verified".
 
@@ -8,13 +8,15 @@ Each pattern below has a measurement key in `.slop/measure-<width>.json` (writte
 
 | Question | Keys |
 | --- | --- |
-| Q1 | `heroTemplate` (report the set when `matches` ≥ 3), `identicalCards`, `cardOffRhythm`, `page.horizontalOverflow` |
-| Q3 | `fonts`, `uppercaseElsewhere`, `crushedTracking`, `skippedHeading` |
+| Q1 | `heroTemplate` (report the set when `matches` ≥ 3), `identicalCards`, `cardOffRhythm`, `page.horizontalOverflow`; layout context `layout.balance`, `layout.simplicity`, `layout.coverage` (support, never a pattern) |
+| Q3 | `fonts`, `uppercaseElsewhere`, `crushedTracking`, `skippedHeading`; layout context `layout.chromaticColors` (support, never a pattern) |
 | Q4 | `pills` (inline, under a button), `placeholderText`, `skeletonPlaceholder`, `emojiIcon` |
-| Q5 | `hardOffsetShadow`, `hoverHeavyShadow`, `borderPlusWideShadow`, `sideAccentBorder`, `glassCard`, `scales.radii`, `radiusMismatch`, `nestedRadius` |
-| Q7 | `infiniteAnimation`, `blinkingCursor`, `hiddenOnLoad.hiddenOnLoad` (content waiting for an entrance animation before scrolling: not a finding by itself), `scales.transitionAll` |
+| Q5 | `hardOffsetShadow`, `hoverHeavyShadow`, `borderPlusWideShadow`, `sideAccentBorder`, `glassCard`, `scales.radii`, `radiusMismatch`, `nestedRadius`; layout context `layout.coverage` (support, never a pattern) |
+| Q7 | `infiniteAnimation`, `blinkingCursor`, `reducedMotionMissing`, `focusRemoved`, `toggleTimingOff`, `tabTimingOff`, `hiddenOnLoad.hiddenOnLoad` (content waiting for an entrance animation before scrolling: not a finding by itself), `scales.transitionAll` |
 | Q6 | `defaultIndigo` (the framework's default indigo or violet on buttons; out when a documented brand sets it) |
-| Q8 | `smallBodyText`, `bodyLeading`, `lineLength`, `skippedHeading`, `smallTarget` |
+| Q8 | `smallBodyText`, `longFormSmall`, `bodyLeading`, `lineLength`, `skippedHeading`, `smallTarget`, `smallTouchTarget`, `missingAlt`, `missingLabel`, `emptyLink`, `emptyButton`, `missingLang`, `lowControlContrast`, `reflow` |
+
+Layout context values (`layout.balance`, `layout.coverage`, `layout.simplicity`, `layout.chromaticColors`) are measured support for Q1, Q3 and Q5: read them with the screenshot and cite them inside a named pattern (clutter, no shared grid, alignment, competing palette), never as a finding by themselves. Balance near 0 means optical weight sits on one side; high coverage means little unpainted space; simplicity near 0 means many alignment lines; many chromatic colours means competing hues.
 
 ## Q1 · Is the structure designed, or the obvious arrangement?
 
@@ -80,6 +82,9 @@ All patterns for this question are in SKILL.md, rules 5 and 6.
 | Report | Why | Not when |
 | --- | --- | --- |
 | Decorative motion: blinking cursor on static text, pulsing dot with nothing changing, bounce or elastic easing on routine actions, the springy hover (every card, button and image scales and lifts, `hover:scale-105` + `transition-all`) | Motion should signal activity that matters; a cursor on static copy makes it look editable | A cursor where people type; a status that changes; a logo strip that scrolls to make a short list feel fuller; entrance animations as sections scroll in (a motion decision) |
+| Motion outside ~100–500ms: a dropdown, accordion or tab swap whose transition is under ~80ms or over 500ms (`toggleTimingOff`, `tabTimingOff`; the measured value is in `durationMs`) | Under 80ms is barely seen; over 500ms reads as a delay | The reduced-motion variant swaps instantly on purpose |
+| Motion on the page (keyframes or transform transitions) with no `prefers-reduced-motion` rule in the stylesheets (`reducedMotionMissing`) | People who ask for reduced motion still get full motion; confirm in code that JS does not handle it | Only colour or opacity transitions, no keyframes and no transform movement; the page handles reduced motion in JS |
+| Focus outline removed with no visible replacement (`focusRemoved`; WCAG 2.4.7) | Keyboard users lose where they are; confirm in code that no later rule adds a box-shadow, border, background or outline on focus | A `:focus-visible`/`:focus` rule adds a visible indicator; the default focus outline is untouched |
 | Content that stays invisible after the whole page has been scrolled (blank areas in the full-page screenshot) | People never see it | Content that appears as the page scrolls is an entrance animation, a motion decision: don't report it. When unsure whether the blank area is a capture artifact, list it under "Not verified" instead |
 
 ## Q8 · Which readability floors break?
@@ -87,7 +92,12 @@ All patterns for this question are in SKILL.md, rules 5 and 6.
 | Report | Why | Not when |
 | --- | --- | --- |
 | Body text under ~16px; nav, links and controls too small to read without zooming | Small text makes reading a chore | — |
+| Text-heavy pages (articles, docs, long reads) whose main prose averages under ~18px (`longFormSmall`: `bodyPx` and `proseChars`; advisory, list under "Needs your confirmation", not as `always`) | Long reading at 18px or more improved reading and comprehension on a text-heavy site (Rello et al. 2016) | Dense UI, dashboards, short copy; 16px is a common body size |
 | Targets under 24×24px whose 24px circle touches another target (`smallTarget`); WCAG 2.5.8 | A small target beside another one gets the wrong tap | Links inside a sentence; small targets with enough space around them (the key already applies this) |
-| Body line height far from ~1.5×; line length far outside 65–75 characters (`lineLength`: below ~40 or above ~90 characters is always reported) | Packed lines are hard to follow; long lines lose the start of the next, short ones break the sentence every few words | — |
+| Touch controls under ~36px on either side at phone width (`smallTouchTarget`, measured at 390 and 320, not reported at 1440; advisory — list under "Needs your confirmation") | One-handed thumb use needs ~9.2–9.6mm (≈35–36px) for discrete and serial targets (Parhi et al. 2006) | Inline links inside a sentence; controls that are only shown on desktop; the 24px WCAG floor stays `smallTarget` |
+| Body line height far from ~1.5× (reported below 1.35 or above 1.8) ; line length far outside 55–75 characters (`lineLength`: below ~40 or above ~95 characters is always reported) | Packed lines are hard to follow; very long lines cost comprehension while reading faster, and short ones break the sentence every few words | — |
+| Missing accessible names and page language: images without `alt` (`missingAlt`), form fields with no label or accessible name (`missingLabel`), links with no accessible name (`emptyLink`), buttons with no accessible name (`emptyButton`), root without `lang` (`missingLang`); WCAG 1.1.1, 3.3.2, 2.4.4, 4.1.2, 3.1.1 | These are the most frequent detected accessibility failures across the web (WebAIM Million 2025); use problems, always reported | Decorative images with `alt=""` are not `missingAlt`; elements inside `aria-hidden="true"` are skipped |
+| A control's identifying border or fill below 3:1 against the surrounding surface (`lowControlContrast`; WCAG 1.4.11 non-text contrast) | The boundary is what identifies the control; use problem, always reported | Controls with neither border nor fill stay with the accessibility review; charts, icons and state indicators remain under "Not verified" |
+| Horizontal scroll or a layout viewport wider than the screen at 320px (`reflow`; WCAG 1.4.10) | Content needs sideways scrolling or zoom on a 320px screen; use problem, always reported | A few pixels of sideways scroll that hide nothing |
 | Skipped heading levels (h2 straight to h4); justified body text | Heading levels drive screen-reader navigation; justified text leaves gaps | — |
 | JS errors on load (*rendered*); images under near-opaque overlays, broken image sources, jagged masks | Errors can break controls or hide content; a hidden image contributes nothing | — |
